@@ -8,19 +8,56 @@ import (
 	"image/png"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
 
 	"github.com/Damien-Darkh/ntfy-desktop-go/assets"
 )
 
-// trayIcons returns the plain tray icon and a copy with a red "unread" dot.
-// Both are built once at startup; the tray just switches between them.
-func trayIcons() (normal, unread fyne.Resource, err error) {
-	base, err := png.Decode(bytes.NewReader(assets.TrayIcon))
+// trayIconSet holds every tray icon of one style (color, light or dark).
+type trayIconSet struct {
+	idle       fyne.Resource
+	idleUnread fyne.Resource
+	dnd        fyne.Resource // Do Not Disturb: muted bell with a moon badge
+	dndUnread  fyne.Resource
+	problem    fyne.Resource // connection or authentication problem: warning badge
+}
+
+// buildTrayIcons loads the icons of a style and adds the unread dot variants.
+func buildTrayIcons(style string) (*trayIconSet, error) {
+	set := &trayIconSet{}
+	var err error
+	if set.idle, set.idleUnread, err = loadTrayPair(style, "idle"); err != nil {
+		return nil, err
+	}
+	if set.dnd, set.dndUnread, err = loadTrayPair(style, "dnd"); err != nil {
+		return nil, err
+	}
+	data, err := assets.TrayIcon(style, "error")
+	if err != nil {
+		return nil, err
+	}
+	set.problem = fyne.NewStaticResource("tray-"+style+"-error.png", data)
+	return set, nil
+}
+
+// fallbackTrayIcons is used when the embedded icons cannot be read.
+func fallbackTrayIcons() *trayIconSet {
+	i := theme.InfoIcon()
+	return &trayIconSet{idle: i, idleUnread: i, dnd: i, dndUnread: i, problem: i}
+}
+
+// loadTrayPair returns a tray icon and a copy of it with the red unread dot.
+func loadTrayPair(style, state string) (plain, withDot fyne.Resource, err error) {
+	data, err := assets.TrayIcon(style, state)
+	if err != nil {
+		return nil, nil, err
+	}
+	base, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// Copy the base icon into an editable image and draw the dot on top.
+	// Copy the icon into an editable image and draw the dot on top.
 	dst := image.NewNRGBA(base.Bounds())
 	draw.Draw(dst, dst.Bounds(), base, base.Bounds().Min, draw.Src)
 	drawDot(dst)
@@ -29,8 +66,9 @@ func trayIcons() (normal, unread fyne.Resource, err error) {
 	if err := png.Encode(&buf, dst); err != nil {
 		return nil, nil, err
 	}
-	return fyne.NewStaticResource("tray.png", assets.TrayIcon),
-		fyne.NewStaticResource("tray-unread.png", buf.Bytes()),
+	name := "tray-" + style + "-" + state
+	return fyne.NewStaticResource(name+".png", data),
+		fyne.NewStaticResource(name+"-unread.png", buf.Bytes()),
 		nil
 }
 
@@ -40,11 +78,10 @@ func trayIcons() (normal, unread fyne.Resource, err error) {
 func drawDot(img *image.NRGBA) {
 	b := img.Bounds()
 	size := float64(b.Dx())
-	cx, cy := size*0.74, size*0.26
-	radius := size * 0.20
+	cx, cy := size*0.78, size*0.22
+	radius := size * 0.17
 	ring := radius + size*0.03
 
-	red := color.NRGBA{R: 0xE5, G: 0x39, B: 0x35, A: 0xFF}
 	white := color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
 
 	for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -53,7 +90,7 @@ func drawDot(img *image.NRGBA) {
 			d2 := dx*dx + dy*dy
 			switch {
 			case d2 <= radius*radius:
-				img.SetNRGBA(x, y, red)
+				img.SetNRGBA(x, y, ColorUnreadDot)
 			case d2 <= ring*ring:
 				img.SetNRGBA(x, y, white)
 			}

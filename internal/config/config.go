@@ -48,6 +48,11 @@ func (s Subscription) URL() string { return strings.TrimRight(s.Server, "/") + "
 type Config struct {
 	Subscriptions []Subscription `json:"subscriptions"`
 	RetentionDays int            `json:"retention_days"`
+	DND           bool           `json:"dnd"`
+	DNDUntil      int64          `json:"dnd_until,omitempty"` // Unix seconds; 0 = until switched off
+	QuietHours    QuietHours     `json:"quiet_hours"`
+	CompactList   bool           `json:"compact_list"`
+	TrayStyle     string         `json:"tray_style"`
 }
 
 // Dir returns the application's config directory, creating it if needed.
@@ -67,7 +72,7 @@ func Dir() (string, error) {
 // returned. A damaged file is renamed to config.json.bad and defaults are
 // returned together with an error, so a later Save cannot silently overwrite it.
 func Load() (Config, error) {
-	cfg := Config{RetentionDays: DefaultRetentionDays}
+	cfg := defaults()
 	dir, err := Dir()
 	if err != nil {
 		return cfg, err
@@ -83,11 +88,20 @@ func Load() (Config, error) {
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		_ = os.Rename(path, path+".bad")
-		return Config{RetentionDays: DefaultRetentionDays},
+		return defaults(),
 			fmt.Errorf("config.json is damaged (moved to config.json.bad): %w", err)
 	}
 	if cfg.RetentionDays <= 0 {
 		cfg.RetentionDays = DefaultRetentionDays
+	}
+	if cfg.QuietHours.Start == "" {
+		cfg.QuietHours.Start = "22:00"
+	}
+	if cfg.QuietHours.End == "" {
+		cfg.QuietHours.End = "07:00"
+	}
+	if !ValidTrayStyle(cfg.TrayStyle) {
+		cfg.TrayStyle = TrayColor
 	}
 	for i := range cfg.Subscriptions {
 		cfg.Subscriptions[i].Server = NormalizeServer(cfg.Subscriptions[i].Server)

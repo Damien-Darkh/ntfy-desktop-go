@@ -7,11 +7,22 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/driver/desktop"
-	"fyne.io/fyne/v2/theme"
 )
 
+// TrayHandlers are the actions the tray menu triggers.
+type TrayHandlers struct {
+	OnSettings    func()
+	OnMarkAllRead func()
+	OnToggleDND   func()
+}
+
 // Tray is the system tray icon with its menu.
-// On Linux it uses the StatusNotifier/AppIndicator protocol: KDE supports it
+//
+// The icon shows one of four states: idle, unread (red dot), Do Not Disturb
+// (moon badge) and problem (warning badge, for connection and authentication
+// errors). A problem wins over Do Not Disturb, which wins over unread.
+//
+// On Linux it uses the StatusNotifier / AppIndicator protocol: KDE supports it
 // natively, GNOME needs the AppIndicator extension (see README).
 // All methods must be called on the UI goroutine (inside fyne.Do from others).
 type Tray struct {
@@ -19,35 +30,48 @@ type Tray struct {
 	win  fyne.Window
 	desk desktop.App // nil when the driver has no system tray
 
-	normal fyne.Resource
-	unread fyne.Resource
-	count  int
+	icons *trayIconSet
 
-	onSettings    func()
-	onMarkAllRead func()
+	count   int
+	dnd     bool
+	dndText string // for example "until 15:30", may be empty
+	problem string // status text while there is a connection problem
+
+	handlers TrayHandlers
 }
 
-// SetupTray installs the tray icon. If the app does not run under a desktop
-// driver, the returned Tray does nothing.
-func SetupTray(a fyne.App, w fyne.Window, onSettings, onMarkAllRead func()) *Tray {
-	t := &Tray{app: a, win: w, onSettings: onSettings, onMarkAllRead: onMarkAllRead}
+// SetupTray installs the tray icon in the given style ("color", "light",
+// "dark"). If the app does not run under a desktop driver, the returned Tray
+// does nothing.
+func SetupTray(a fyne.App, w fyne.Window, h TrayHandlers, style string) *Tray {
+	t := &Tray{app: a, win: w, handlers: h}
 
 	desk, ok := a.(desktop.App)
 	if !ok {
 		return t
 	}
 	t.desk = desk
-
-	normal, unread, err := trayIcons()
-	if err != nil {
-		log.Printf("tray icons: %v (using a built-in icon)", err)
-		normal = theme.InfoIcon()
-		unread = normal
-	}
-	t.normal, t.unread = normal, unread
-
+	t.loadIcons(style)
 	t.apply()
 	return t
+}
+
+func (t *Tray) loadIcons(style string) {
+	icons, err := buildTrayIcons(style)
+	if err != nil {
+		log.Printf("tray icons: %v (using a built-in icon)", err)
+		icons = fallbackTrayIcons()
+	}
+	t.icons = icons
+}
+
+// SetStyle switches between the color, light and dark icon sets.
+func (t *Tray) SetStyle(style string) {
+	if t.desk == nil {
+		return
+	}
+	t.loadIcons(style)
+	t.apply()
 }
 
 // SetUnread updates the badge and the menu when the unread count changes.
@@ -59,33 +83,84 @@ func (t *Tray) SetUnread(n int) {
 	t.apply()
 }
 
-// apply rebuilds the menu and sets the icon for the current unread count.
+// SetDND updates the icon and the menu when Do Not Disturb changes. detail is
+// shown next to it, for example "until 15:30".
+func (t *Tray) SetDND(on bool, detail string) {
+	if t.desk == nil || (on == t.dnd && detail == t.dndText) {
+		return
+	}
+	t.dnd, t.dndText = on, detail
+	t.apply()
+}
+
+// SetProblem shows a warning badge and the given text in the menu. An empty
+// text clears the problem.
+func (t *Tray) SetProblem(text string) {
+	if t.desk == nil || text == t.problem {
+		return
+	}
+	t.problem = text
+	t.apply()
+}
+
+// apply rebuilds the menu and sets the icon for the current state.
 func (t *Tray) apply() {
-	label := "No unread messages"
-	icon := t.normal
-	if t.count > 0 {
-		label = fmt.Sprintf("%d unread", t.count)
-		icon = t.unread
+	icon := t.icons.idle
+	switch {
+	case t.problem != "":
+		icon = t.icons.problem
+	case t.dnd && t.count > 0:
+		icon = t.icons.dndUnread
+	case t.dnd:
+		icon = t.icons.dnd
+	case t.count > 0:
+		icon = t.icons.idleUnread
 	}
 
-	status := fyne.NewMenuItem(label, nil)
-	status.Disabled = true
+	var items []*fyne.MenuItem
+	status := func(label string) {
+		item := fyne.NewMenuItem(label, nil)
+		item.Disabled = true
+		items = append(items, item)
+	}
 
-	menu := fyne.NewMenu("ntfy",
-		status,
+	if t.problem != "" {
+		status("⚠ " + t.problem)
+	}
+	if t.count > 0 {
+		status(fmt.Sprintf("%d unread", t.count))
+	} else {
+		status("No unread messages")
+	}
+	dndLabel := "Turn on Do Not Disturb"
+	if t.dnd {
+		text := "Do Not Disturb is on"
+		if t.dndText != "" {
+			text = "Do Not Disturb (" + t.dndText + ")"
+		}
+		status(text)
+		dndLabel = "Turn off Do Not Disturb"
+	}
+
+	items = append(items,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Show window", func() {
 			t.win.Show()
 			t.win.RequestFocus()
 		}),
 		fyne.NewMenuItem("Mark all as read", func() {
-			if t.onMarkAllRead != nil {
-				t.onMarkAllRead()
+			if t.handlers.OnMarkAllRead != nil {
+				t.handlers.OnMarkAllRead()
+			}
+		}),
+		fyne.NewMenuItem(dndLabel, func() {
+			if t.handlers.OnToggleDND != nil {
+				t.handlers.OnToggleDND()
 			}
 		}),
 		fyne.NewMenuItem("Settings…", func() {
-			if t.onSettings != nil {
-				t.onSettings()
+			if t.handlers.OnSettings != nil {
+				t.handlers.OnSettings()
 			}
 		}),
 		fyne.NewMenuItemSeparator(),
@@ -94,6 +169,6 @@ func (t *Tray) apply() {
 		}),
 	)
 
-	t.desk.SetSystemTrayMenu(menu)
+	t.desk.SetSystemTrayMenu(fyne.NewMenu("ntfy", items...))
 	t.desk.SetSystemTrayIcon(icon)
 }

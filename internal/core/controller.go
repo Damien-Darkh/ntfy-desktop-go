@@ -35,8 +35,9 @@ func (c *Controller) Run() {
 		if !inserted {
 			continue // already known, e.g. resent after a reconnect
 		}
-		// Phase 4: Do Not Disturb, quiet hours and the priority-5 bypass are
-		// decided here, before OnNewMessage triggers a desktop notification.
+		// Do Not Disturb, quiet hours and the priority-5 bypass are decided by
+		// ShouldNotify (notify.go) inside the OnNewMessage callback, which runs on
+		// the UI goroutine where the live settings can be read safely.
 		if c.OnNewMessage != nil {
 			c.OnNewMessage(m)
 		}

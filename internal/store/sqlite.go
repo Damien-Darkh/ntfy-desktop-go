@@ -249,3 +249,9 @@ func (s *Store) Prune(days int) (int64, error) {
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
+
+// Delete removes one message from the history.
+func (s *Store) Delete(id string) error {
+	_, err := s.db.Exec(`DELETE FROM messages WHERE id = ?`, id)
+	return err
+}

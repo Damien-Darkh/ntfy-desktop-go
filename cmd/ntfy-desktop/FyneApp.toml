@@ -1,0 +1,11 @@
+# Metadata for `fyne package`, which is run from this directory (see the Makefile).
+# Keep Name, ID and Version in sync with the FyneApp.toml in the repository root.
+[Details]
+  Icon = "Icon.png"
+  Name = "ntfy Desktop"
+  ID = "io.github.damien-darkh.ntfydesktop"
+  Version = "0.1.0"
+  Build = 1
+
+[Migrations]
+  fyneDo = true
